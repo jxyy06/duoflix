@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -22,6 +23,7 @@ const String _supabaseAnonKey =
 Future<void> main() async {
   // Required before any async platform calls.
   WidgetsFlutterBinding.ensureInitialized();
+  await WebRTC.initialize();
 
   // --- Hive -----------------------------------------------------------
   // Initialise Hive and register all generated type adapters.

@@ -43,13 +43,29 @@ class WebRtcService {
   final Map<String, dynamic> _configuration = {
     'iceServers': [
       {
-        'urls': [
-          'stun:stun1.l.google.com:19302',
-          'stun:stun2.l.google.com:19302',
-        ],
+        'urls': 'stun:stun.relay.metered.ca:80',
+      },
+      {
+        'urls': 'turn:global.relay.metered.ca:80',
+        'username': '3f369529e8b2ed3270cf6cb3',
+        'credential': '7gNMmRBG6I9x15AX',
+      },
+      {
+        'urls': 'turn:global.relay.metered.ca:80?transport=tcp',
+        'username': '3f369529e8b2ed3270cf6cb3',
+        'credential': '7gNMmRBG6I9x15AX',
+      },
+      {
+        'urls': 'turn:global.relay.metered.ca:443',
+        'username': '3f369529e8b2ed3270cf6cb3',
+        'credential': '7gNMmRBG6I9x15AX',
+      },
+      {
+        'urls': 'turns:global.relay.metered.ca:443?transport=tcp',
+        'username': '3f369529e8b2ed3270cf6cb3',
+        'credential': '7gNMmRBG6I9x15AX',
       },
     ],
-    // Unified plan is required on modern browsers and flutter_webrtc
     'sdpSemantics': 'unified-plan',
   };
 

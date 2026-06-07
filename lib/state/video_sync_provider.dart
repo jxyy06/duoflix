@@ -31,7 +31,9 @@ class VideoSyncNotifier extends AsyncNotifier<VideoSyncState> {
 
     ref.onDispose(() {
       _dataSub?.cancel();
+      _controller?.removeListener(() {});
       _controller?.dispose();
+      _controller = null;
     });
 
     return VideoSyncState(
@@ -44,23 +46,28 @@ class VideoSyncNotifier extends AsyncNotifier<VideoSyncState> {
     final oldController = _controller;
     _controller = VideoPlayerController.file(File(filePath));
     await _controller!.initialize();
-    
-    // We only attach a listener to notify the UI to rebuild when position changes 
-    // so the seek bar can update, but we DO NOT use it for sync to avoid spam.
-    _controller!.addListener(() {
-      // Just rebuild the state
-      state = AsyncValue.data(VideoSyncState(
-        controller: _controller,
-        peerHasSelectedFile: _peerHasSelectedFile,
-      ));
-    });
+
+    // Guard: only update state if provider is still alive
+    void listener() {
+      if (!state.hasValue) return;
+      try {
+        state = AsyncValue.data(VideoSyncState(
+          controller: _controller,
+          peerHasSelectedFile: _peerHasSelectedFile,
+        ));
+      } catch (_) {
+        // Provider was disposed — ignore
+      }
+    }
+
+    _controller!.addListener(listener);
 
     state = AsyncValue.data(VideoSyncState(
       controller: _controller,
       peerHasSelectedFile: _peerHasSelectedFile,
     ));
 
-    // Cleanup old
+    // Cleanup old controller AFTER new one is ready
     await oldController?.dispose();
 
     // Notify peer

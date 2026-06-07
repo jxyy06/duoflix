@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -40,10 +41,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     // Listen for room action errors
     ref.listen(roomActionProvider, (previous, next) {
       if (next.hasError) {
+        final err = next.error;
+        String message;
+        if (err is SocketException ||
+            err.toString().contains('SocketException') ||
+            err.toString().contains('Connection timed out') ||
+            err.toString().contains('ClientException')) {
+          message = 'Cannot reach server. Check your internet connection\n'
+              'or visit supabase.com to check if your project is active.';
+        } else {
+          message = err.toString().replaceAll('Exception: ', '');
+        }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(next.error.toString().replaceAll('Exception: ', '')),
+            content: Text(message),
             backgroundColor: Theme.of(context).colorScheme.error,
+            duration: const Duration(seconds: 6),
           ),
         );
       }

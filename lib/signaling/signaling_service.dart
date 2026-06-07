@@ -31,44 +31,51 @@ class SupabaseSignalingService implements SignalingService {
 
   @override
   Future<void> joinRoom(String roomCode) async {
-    debugPrint('[Signaling] Joining room via Postgres changes: $roomCode');
+    debugPrint('[Signaling] Joining room via Broadcast: $roomCode');
     if (_channel != null) {
       await leaveRoom();
     }
-    
+
     _currentRoomCode = roomCode;
 
+    // Use a Completer to wait until the subscription is confirmed before
+    // returning — this prevents the race where the participant sends [joined]
+    // before the host's channel is fully subscribed.
+    final completer = Completer<void>();
+
     _channel = _client
-        .channel('db-signals-$roomCode')
-        .onPostgresChanges(
-          event: PostgresChangeEvent.insert,
-          schema: 'public',
-          table: 'signals',
-          filter: PostgresChangeFilter(
-            type: PostgresChangeFilterType.eq,
-            column: 'room_code',
-            value: roomCode,
+        .channel(
+          'signal-$roomCode',
+          opts: const RealtimeChannelConfig(
+            ack: false,
+            self: false, // don't echo our own broadcasts back to us
           ),
+        )
+        .onBroadcast(
+          event: 'signal',
           callback: (payload) {
-            debugPrint('[Signaling] Postgres INSERT received: ${payload.newRecord}');
+            debugPrint('[Signaling] Broadcast received: $payload');
             try {
-              final record = payload.newRecord;
+              // NOTE: Supabase injects its own `type: "broadcast"` into every
+              // payload, so we use `msg_type` for our signal type to avoid
+              // the collision.
               final message = SignalingMessage(
-                senderId: record['sender_id'] as String,
-                targetId: record['target_id'] as String,
-                // The DB stores snake_case type ('ice_candidate'),
-                // and our SignalingMessage.fromJson expects the JSON map output
-                // so we can just reconstruct the JSON map:
+                senderId: payload['sender_id'] as String,
+                targetId: payload['target_id'] as String,
                 type: SignalingMessage.fromJson({
-                  'senderId': record['sender_id'],
-                  'targetId': record['target_id'],
-                  'type': record['type'],
-                  'data': record['payload'],
+                  'senderId': payload['sender_id'],
+                  'targetId': payload['target_id'],
+                  'type':     payload['msg_type'],
+                  'data':     payload['data'],
                 }).type,
-                data: Map<String, dynamic>.from(record['payload'] as Map? ?? {}),
+                data: Map<String, dynamic>.from(
+                    payload['data'] as Map? ?? {}),
               );
-              debugPrint('[Signaling] Decoded: type=${message.type}, from=${message.senderId}');
-              _messageController.add(message);
+              debugPrint('[Signaling] Decoded: type=${message.type}, '
+                  'from=${message.senderId}');
+              if (!_messageController.isClosed) {
+                _messageController.add(message);
+              }
             } catch (e) {
               debugPrint('[Signaling] Error decoding message: $e');
             }
@@ -78,26 +85,45 @@ class SupabaseSignalingService implements SignalingService {
     _channel!.subscribe((status, [error]) {
       debugPrint('[Signaling] Subscription status: $status'
           '${error != null ? ", error: $error" : ""}');
+      if (status == RealtimeSubscribeStatus.subscribed &&
+          !completer.isCompleted) {
+        completer.complete();
+      } else if (error != null && !completer.isCompleted) {
+        // Complete anyway so initialize() doesn't hang — signaling may
+        // still work even if the status callback fires an error.
+        completer.complete();
+      }
     });
 
-    debugPrint('[Signaling] Postgres changes channel created and subscribed for room: $roomCode');
+    // Wait up to 8 seconds for the subscription to be confirmed.
+    await completer.future.timeout(
+      const Duration(seconds: 8),
+      onTimeout: () {
+        debugPrint('[Signaling] Subscription confirmation timed out — proceeding anyway.');
+      },
+    );
+
+    debugPrint('[Signaling] Broadcast channel ready for room: $roomCode');
   }
 
   @override
   Future<void> sendMessage(SignalingMessage message) async {
-    if (_currentRoomCode == null) {
+    if (_channel == null || _currentRoomCode == null) {
       throw Exception('Must join a room before sending messages');
     }
-    debugPrint('[Signaling] DB Insert: type=${message.type}, target=${message.targetId}');
-    
+    debugPrint('[Signaling] Broadcast send: type=${message.type}, '
+        'target=${message.targetId}');
+
     final json = message.toJson();
-    await _client.from('signals').insert({
-      'room_code': _currentRoomCode,
-      'sender_id': message.senderId,
-      'target_id': message.targetId,
-      'type': json['type'],
-      'payload': json['data'],
-    });
+    await _channel!.sendBroadcastMessage(
+      event: 'signal',
+      payload: {
+        'sender_id': message.senderId,
+        'target_id': message.targetId,
+        'msg_type':  json['type'],   // avoids collision with Supabase's 'type: broadcast'
+        'data':      json['data'] ?? <String, dynamic>{},
+      },
+    );
   }
 
   @override
@@ -113,6 +139,8 @@ class SupabaseSignalingService implements SignalingService {
   /// Clean up resources.
   void dispose() {
     leaveRoom();
-    _messageController.close();
+    if (!_messageController.isClosed) {
+      _messageController.close();
+    }
   }
 }

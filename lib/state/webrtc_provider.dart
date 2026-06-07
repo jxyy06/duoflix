@@ -85,8 +85,21 @@ class WebRtcNotifier extends AsyncNotifier<WebRtcState> {
     _localRenderer  = RTCVideoRenderer();
     _remoteRenderer = RTCVideoRenderer();
 
-    await _localRenderer!.initialize();
-    await _remoteRenderer!.initialize();
+    try {
+      await _localRenderer!.initialize();
+    } catch (e) {
+      debugPrint('[WebRTC] Local renderer init failed: $e — retrying...');
+      await Future.delayed(const Duration(milliseconds: 800));
+      await _localRenderer!.initialize();
+    }
+
+    try {
+      await _remoteRenderer!.initialize();
+    } catch (e) {
+      debugPrint('[WebRTC] Remote renderer init failed: $e — retrying...');
+      await Future.delayed(const Duration(milliseconds: 800));
+      await _remoteRenderer!.initialize();
+    }
 
     final isHost = currentRoom.hostId == authState.userId;
     debugPrint('[WebRtcNotifier] isHost: $isHost (hostId=${currentRoom.hostId}, '
